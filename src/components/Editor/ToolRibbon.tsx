@@ -231,6 +231,10 @@ export const ToolRibbon: React.FC<ToolRibbonProps> = ({
                 title="Chọn màu tùy chỉnh"
               />
             </div>
+
+            <span className="hidden xl:inline text-[11px] font-medium text-teal-700 bg-teal-50 border border-teal-200/80 rounded-full px-2 py-0.5">
+              Giữ 1,5s → thẳng
+            </span>
           </>
         )}
 

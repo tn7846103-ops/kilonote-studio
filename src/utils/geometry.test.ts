@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RulerState, Stroke } from '../types/models';
 import {
+  canSnapToStraightLine,
   constrainPointToRulerEdge,
   eraseStrokePartially,
   hitTestStroke,
@@ -8,6 +9,7 @@ import {
   isPointInPolygon,
   projectPointToRulerEdge,
   snapRulerAngle,
+  snapStraightLineEnd,
 } from './geometry';
 
 describe('Ruler geometry & edge snapping', () => {
@@ -185,5 +187,45 @@ describe('Dot stroke detection and hit testing', () => {
       ],
     };
     expect(isDotStroke(line)).toBe(false);
+  });
+});
+
+describe('Hold-to-straight-line helpers', () => {
+  it('only enables snapping for strokes long enough (>= 18px)', () => {
+    expect(canSnapToStraightLine([{ x: 0, y: 0 }], 18)).toBe(false);
+    expect(
+      canSnapToStraightLine(
+        [
+          { x: 10, y: 10 },
+          { x: 20, y: 15 },
+        ],
+        18
+      )
+    ).toBe(false);
+    expect(
+      canSnapToStraightLine(
+        [
+          { x: 10, y: 10 },
+          { x: 40, y: 10 },
+        ],
+        18
+      )
+    ).toBe(true);
+  });
+
+  it('snaps near-horizontal and near-vertical ends while preserving diagonals', () => {
+    // Near horizontal (~2.3°)
+    expect(snapStraightLineEnd({ x: 0, y: 50 }, { x: 100, y: 54 }, 4)).toEqual({
+      x: 100,
+      y: 50,
+    });
+    // Near vertical (~87.7°)
+    expect(snapStraightLineEnd({ x: 50, y: 0 }, { x: 54, y: 100 }, 4)).toEqual({
+      x: 50,
+      y: 100,
+    });
+    // Diagonal (~30°) stays unchanged
+    const diag = { x: 86.6, y: 50 };
+    expect(snapStraightLineEnd({ x: 0, y: 0 }, diag, 4)).toEqual(diag);
   });
 });

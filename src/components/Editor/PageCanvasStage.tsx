@@ -39,7 +39,9 @@ import {
 } from '../../types/models';
 import { drawPaperBackground, drawShape, drawStroke } from '../../utils/canvasRender';
 import {
+  canSnapToStraightLine,
   constrainPointToRulerEdge,
+  distance,
   eraseStrokePartially,
   getShapeBounds,
   getStrokeBounds,
@@ -49,8 +51,12 @@ import {
   Point2D,
   projectPointToRulerEdge,
   RulerEdge,
+  snapStraightLineEnd,
   unionBounds,
 } from '../../utils/geometry';
+
+const HOLD_STRAIGHT_MS = 1500;
+const HOLD_JITTER_RADIUS = 6;
 import { renderPdfPageToCanvas } from '../../utils/pdfService';
 import { RulerOverlay } from './RulerOverlay';
 
@@ -398,6 +404,9 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
   // Active gesture state refs (avoid React re-renders during 60fps drawing)
   const drawingStrokeRef = useRef<Stroke | null>(null);
   const lockedEdgeRef = useRef<RulerEdge | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const holdAnchorRef = useRef<Point2D | null>(null);
+  const snappedToLineRef = useRef(false);
   const drawingShapeRef = useRef<ShapeItem | null>(null);
   const drawingTapeStartRef = useRef<Point2D | null>(null);
   const lassoPolygonRef = useRef<Point2D[] | null>(null);
@@ -574,6 +583,21 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
 
       if (drawingStrokeRef.current) {
         drawStroke(ctx, drawingStrokeRef.current, isDarkPaper);
+        if (snappedToLineRef.current && drawingStrokeRef.current.points.length >= 2) {
+          const pts = drawingStrokeRef.current.points;
+          const ends = [pts[0], pts[pts.length - 1]];
+          ctx.save();
+          ctx.fillStyle = '#0F766E';
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 2;
+          for (const ep of ends) {
+            ctx.beginPath();
+            ctx.arc(ep.x, ep.y, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
       }
       if (drawingShapeRef.current) {
         drawShape(ctx, drawingShapeRef.current);
@@ -621,6 +645,42 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
     },
     [renderScale, isDarkPaper, activeTool, eraserConfig.size]
   );
+
+  const clearHoldTimer = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearHoldTimer();
+  }, [clearHoldTimer]);
+
+  const scheduleHoldStraightSnap = useCallback(() => {
+    clearHoldTimer();
+    const st = drawingStrokeRef.current;
+    if (
+      !st ||
+      lockedEdgeRef.current !== null ||
+      snappedToLineRef.current ||
+      (st.tool === 'highlighter' && highlighterConfig.straightLine)
+    ) {
+      return;
+    }
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      const active = drawingStrokeRef.current;
+      if (!active || lockedEdgeRef.current !== null || snappedToLineRef.current) return;
+      if (!canSnapToStraightLine(active.points, 18)) return;
+      const start = active.points[0];
+      const last = active.points[active.points.length - 1];
+      const snappedEnd = snapStraightLineEnd(start, last, 4);
+      active.points = [start, { ...last, x: snappedEnd.x, y: snappedEnd.y }];
+      snappedToLineRef.current = true;
+      drawLiveLayer();
+    }, HOLD_STRAIGHT_MS);
+  }, [clearHoldTimer, highlighterConfig.straightLine, drawLiveLayer]);
 
   const getPageCoords = (e: React.PointerEvent | PointerEvent): Point2D => {
     const rect = liveCanvasRef.current!.getBoundingClientRect();
@@ -767,6 +827,9 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
       };
 
       const isHl = activeTool === 'highlighter';
+      clearHoldTimer();
+      snappedToLineRef.current = false;
+      holdAnchorRef.current = { x: pt.x, y: pt.y };
       drawingStrokeRef.current = {
         id: createId('st'),
         tool: isHl ? 'highlighter' : 'pen',
@@ -901,6 +964,14 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
       };
 
       const st = drawingStrokeRef.current;
+      if (snappedToLineRef.current) {
+        const start = st.points[0];
+        const snappedEnd = snapStraightLineEnd(start, pt, 4);
+        st.points = [start, { ...pt, x: snappedEnd.x, y: snappedEnd.y }];
+        drawLiveLayer();
+        return;
+      }
+
       if (st.tool === 'highlighter' && highlighterConfig.straightLine && !lockedEdgeRef.current) {
         // Keep straight line between start and current point
         const start = st.points[0];
@@ -914,6 +985,18 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
         const last = st.points[st.points.length - 1];
         if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 0.4) {
           st.points.push(pt);
+        }
+
+        if (!lockedEdgeRef.current) {
+          if (!holdAnchorRef.current || distance(holdAnchorRef.current, pt) > HOLD_JITTER_RADIUS) {
+            holdAnchorRef.current = { x: pt.x, y: pt.y };
+            clearHoldTimer();
+            if (canSnapToStraightLine(st.points, 18)) {
+              scheduleHoldStraightSnap();
+            }
+          } else if (holdTimerRef.current === null && canSnapToStraightLine(st.points, 18)) {
+            scheduleHoldStraightSnap();
+          }
         }
       }
       drawLiveLayer();
@@ -981,6 +1064,9 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
       const finished = drawingStrokeRef.current;
       drawingStrokeRef.current = null;
       lockedEdgeRef.current = null;
+      clearHoldTimer();
+      holdAnchorRef.current = null;
+      snappedToLineRef.current = false;
       setActiveSnapEdge(null);
       drawLiveLayer();
       if (finished.points.length > 0) {

@@ -371,3 +371,40 @@ export function isDotStroke(stroke: Stroke): boolean {
   }
   return true;
 }
+
+/**
+ * Checks whether a freehand stroke is long enough to snap into a straight line
+ * when the user holds the pen still for 1.5s.
+ */
+export function canSnapToStraightLine(points: Point2D[], minLength = 18): boolean {
+  if (points.length < 2) return false;
+  const start = points[0];
+  const end = points[points.length - 1];
+  return distance(start, end) >= minLength;
+}
+
+/**
+ * Snaps a straight line endpoint strictly horizontal or vertical when the angle
+ * is within ±axisSnapDeg degrees of 0°, 90°, or 180°.
+ */
+export function snapStraightLineEnd(
+  start: Point2D,
+  end: Point2D,
+  axisSnapDeg = 4
+): Point2D {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  if (Math.hypot(dx, dy) < 1) return end;
+  const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  const absAngle = Math.abs(angleDeg);
+
+  // Near horizontal (0° or ±180°)
+  if (absAngle <= axisSnapDeg || Math.abs(absAngle - 180) <= axisSnapDeg) {
+    return { x: end.x, y: start.y };
+  }
+  // Near vertical (±90°)
+  if (Math.abs(absAngle - 90) <= axisSnapDeg) {
+    return { x: start.x, y: end.y };
+  }
+  return end;
+}
