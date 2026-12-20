@@ -14,7 +14,8 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
-  PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
   PenTool,
   Redo2,
   Ruler,
@@ -138,14 +139,21 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           onClick={onToggleSidebar}
-          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+          className={`flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
             sidebarOpen
-              ? 'bg-teal-50 text-teal-700'
-              : 'hover:bg-stone-100 text-stone-600'
+              ? 'bg-teal-50 text-teal-800 border border-teal-200'
+              : 'hover:bg-stone-100 text-stone-700'
           }`}
-          title="Ẩn/hiện danh sách trang"
+          title={sidebarOpen ? 'Ẩn danh sách trang' : 'Hiện danh sách trang'}
         >
-          <PanelLeft className="w-4 h-4" />
+          {sidebarOpen ? (
+            <PanelLeftClose className="w-4 h-4" />
+          ) : (
+            <PanelLeftOpen className="w-4 h-4" />
+          )}
+          <span className="hidden lg:inline">
+            {sidebarOpen ? 'Ẩn trang' : 'Trang'}
+          </span>
         </button>
 
         <div className="h-5 w-px bg-stone-200 mx-0.5 hidden sm:block" />

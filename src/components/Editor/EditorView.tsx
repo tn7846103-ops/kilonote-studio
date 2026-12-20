@@ -5,6 +5,8 @@ import {
   Lock,
   Maximize2,
   Minimize2,
+  PanelLeftClose,
+  PanelLeftOpen,
   PenTool,
   Redo2,
   Ruler,
@@ -851,6 +853,22 @@ export const EditorView: React.FC<EditorViewProps> = ({
               <span className="hidden sm:inline">Thoát</span>
             </button>
 
+            <button
+              onClick={() => setSidebarOpen((v) => !v)}
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                sidebarOpen
+                  ? 'bg-teal-50 text-teal-800 border border-teal-200'
+                  : 'hover:bg-stone-100 text-stone-700'
+              }`}
+              title={sidebarOpen ? 'Ẩn danh sách trang' : 'Hiện danh sách trang'}
+            >
+              {sidebarOpen ? (
+                <PanelLeftClose className="w-3.5 h-3.5" />
+              ) : (
+                <PanelLeftOpen className="w-3.5 h-3.5" />
+              )}
+            </button>
+
             <div className="flex items-center bg-stone-100 rounded-lg p-0.5">
               <button
                 onClick={() =>
@@ -1094,8 +1112,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
         />
       )}
 
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        {sidebarOpen && !isFullscreen && (
+      <div className="relative flex-1 flex min-h-0 overflow-hidden">
+        {sidebarOpen && (
           <PageSidebar
             pages={pages}
             currentPageId={currentPage.id}
@@ -1109,8 +1127,26 @@ export const EditorView: React.FC<EditorViewProps> = ({
             onDeletePage={handleDeletePage}
             onMovePage={handleMovePage}
             onToggleBookmark={handleToggleBookmarkById}
+            onClose={() => setSidebarOpen(false)}
           />
         )}
+
+        {/* Floating edge tab for quick 1-tap Pages sidebar collapse/expand */}
+        <button
+          type="button"
+          onClick={() => setSidebarOpen((v) => !v)}
+          className={`absolute top-1/2 -translate-y-1/2 z-30 flex items-center justify-center w-5 h-14 rounded-r-xl bg-white/95 hover:bg-teal-50 border border-l-0 border-stone-300 text-stone-600 hover:text-teal-800 shadow-md transition-all cursor-pointer ${
+            sidebarOpen ? 'left-48' : 'left-0'
+          }`}
+          title={sidebarOpen ? 'Ẩn các trang' : 'Hiện các trang'}
+          aria-label={sidebarOpen ? 'Ẩn các trang' : 'Hiện các trang'}
+        >
+          {sidebarOpen ? (
+            <ChevronLeft className="w-4 h-4" />
+          ) : (
+            <ChevronRight className="w-4 h-4" />
+          )}
+        </button>
 
         <PageCanvasStage
           page={currentPage}

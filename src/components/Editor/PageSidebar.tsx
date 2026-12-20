@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Bookmark,
   Copy,
+  PanelLeftClose,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -104,6 +105,7 @@ interface PageSidebarProps {
   onDeletePage: (pageId: string) => void;
   onMovePage: (pageId: string, direction: -1 | 1) => void;
   onToggleBookmark: (pageId: string) => void;
+  onClose: () => void;
 }
 
 export const PageSidebar: React.FC<PageSidebarProps> = ({
@@ -116,20 +118,30 @@ export const PageSidebar: React.FC<PageSidebarProps> = ({
   onDeletePage,
   onMovePage,
   onToggleBookmark,
+  onClose,
 }) => {
   return (
     <aside className="w-48 shrink-0 bg-[#F4F1EA] border-r border-stone-200 flex flex-col overflow-hidden z-20">
-      <div className="p-2.5 border-b border-stone-200 flex items-center justify-between">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500">
+      <div className="p-2.5 border-b border-stone-200 flex items-center justify-between gap-1">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500 truncate">
           Các trang ({pages.length})
         </span>
-        <button
-          onClick={onAddPage}
-          className="flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold cursor-pointer"
-          title="Thêm trang mới"
-        >
-          <Plus className="w-3 h-3" /> Mới
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            onClick={onAddPage}
+            className="flex items-center gap-0.5 px-2 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold cursor-pointer"
+            title="Thêm trang mới"
+          >
+            <Plus className="w-3 h-3" /> Mới
+          </button>
+          <button
+            onClick={onClose}
+            className="p-1 rounded-lg hover:bg-stone-200/80 text-stone-500 hover:text-stone-800 transition-colors cursor-pointer"
+            title="Ẩn danh sách trang"
+          >
+            <PanelLeftClose className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
