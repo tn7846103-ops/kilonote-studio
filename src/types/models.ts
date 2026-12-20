@@ -25,6 +25,7 @@ export type ShapeType =
 export type ToolType =
   | 'pen'
   | 'highlighter'
+  | 'laser'
   | 'eraser'
   | 'lasso'
   | 'shape'
@@ -209,6 +210,21 @@ export interface HighlighterConfig {
   width: number;
   opacity: number;
   straightLine: boolean;
+}
+
+export interface LaserConfig {
+  color: string;
+  width: number;
+  durationSec: number; // 2..15 seconds
+}
+
+export interface LaserStroke {
+  id: string;
+  color: string;
+  width: number;
+  durationMs: number;
+  points: StrokePoint[];
+  finishedAt: number | null;
 }
 
 export interface EraserConfig {

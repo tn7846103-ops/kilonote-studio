@@ -199,6 +199,15 @@ export const DEFAULT_HIGHLIGHTER_COLORS = [
   '#D8B4FE',
 ];
 
+export const DEFAULT_LASER_COLORS = [
+  '#FF2D55',
+  '#00E5FF',
+  '#FFD60A',
+  '#30D158',
+  '#BF5AF2',
+  '#FF6B00',
+];
+
 export const PEN_STYLES: { id: PenStyle; name: string; desc: string }[] = [
   { id: 'ballpoint', name: 'Bút bi', desc: 'Nét đều, rõ ràng' },
   { id: 'fountain', name: 'Bút máy', desc: 'Thanh đậm theo lực/tốc độ' },

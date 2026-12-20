@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { RulerState, Stroke } from '../types/models';
 import {
   canSnapToStraightLine,
+  computeLaserOpacity,
   constrainPointToRulerEdge,
   eraseStrokePartially,
   hitTestStroke,
@@ -227,5 +228,22 @@ describe('Hold-to-straight-line helpers', () => {
     // Diagonal (~30°) stays unchanged
     const diag = { x: 86.6, y: 50 };
     expect(snapStraightLineEnd({ x: 0, y: 0 }, diag, 4)).toEqual(diag);
+  });
+});
+
+describe('Laser stroke fade opacity', () => {
+  it('stays fully opaque while drawing and before fade window', () => {
+    expect(computeLaserOpacity(null, 5000, 4000)).toBe(1);
+    expect(computeLaserOpacity(1000, 2000, 2000)).toBe(1); // 2s duration, elapsed 1s
+    expect(computeLaserOpacity(1000, 14000, 15000)).toBe(1); // 15s duration, elapsed 13s
+  });
+
+  it('fades smoothly near the end and disappears after duration', () => {
+    // 4s duration, default 650ms fade starts at 3350ms elapsed
+    const midFade = computeLaserOpacity(1000, 1000 + 3675, 4000, 650);
+    expect(midFade).toBeGreaterThan(0.4);
+    expect(midFade).toBeLessThan(0.6);
+    expect(computeLaserOpacity(1000, 1000 + 4000, 4000)).toBe(0);
+    expect(computeLaserOpacity(1000, 1000 + 5000, 4000)).toBe(0);
   });
 });

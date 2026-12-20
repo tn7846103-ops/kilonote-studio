@@ -408,3 +408,23 @@ export function snapStraightLineEnd(
   }
   return end;
 }
+
+/**
+ * Computes fading opacity [0..1] for a temporary laser/light pen stroke.
+ * Stays fully visible while drawing (finishedAt === null) and fades out
+ * linearly during the final fadeWindowMs before expiring at durationMs.
+ */
+export function computeLaserOpacity(
+  finishedAt: number | null,
+  now: number,
+  durationMs: number,
+  fadeWindowMs = 650
+): number {
+  if (finishedAt === null) return 1;
+  const elapsed = now - finishedAt;
+  if (elapsed >= durationMs) return 0;
+  const safeFade = Math.min(fadeWindowMs, durationMs * 0.5);
+  const fadeStart = durationMs - safeFade;
+  if (elapsed <= fadeStart) return 1;
+  return Math.max(0, 1 - (elapsed - fadeStart) / Math.max(1, safeFade));
+}

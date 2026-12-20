@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
   Bold,
   Copy,
   Eye,
@@ -7,6 +8,7 @@ import {
   Italic,
   Layers,
   Lock,
+  Plus,
   RotateCw,
   Trash2,
 } from 'lucide-react';
@@ -24,6 +26,8 @@ import {
   EraserConfig,
   HighlighterConfig,
   ImageItem,
+  LaserConfig,
+  LaserStroke,
   Page,
   PenConfig,
   RulerState,
@@ -37,9 +41,15 @@ import {
   TextBoxItem,
   ToolType,
 } from '../../types/models';
-import { drawPaperBackground, drawShape, drawStroke } from '../../utils/canvasRender';
+import {
+  drawLaserStroke,
+  drawPaperBackground,
+  drawShape,
+  drawStroke,
+} from '../../utils/canvasRender';
 import {
   canSnapToStraightLine,
+  computeLaserOpacity,
   constrainPointToRulerEdge,
   distance,
   eraseStrokePartially,
@@ -70,11 +80,17 @@ interface PageCanvasStageProps {
   activeTool: ToolType;
   penConfig: PenConfig;
   highlighterConfig: HighlighterConfig;
+  laserConfig: LaserConfig;
   eraserConfig: EraserConfig;
   shapeConfig: ShapeConfig;
   activeTapeStyleId: string;
   ruler: RulerState;
   selection: SelectionState;
+  isLastPage: boolean;
+  pageNumber: number;
+  totalPages: number;
+  onAddPage: () => void;
+  onNextPage: () => void;
   onZoomChange: (nextZoom: number) => void;
   onRulerChange: (next: RulerState) => void;
   onSelectionChange: (next: SelectionState) => void;
@@ -380,11 +396,17 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
   activeTool,
   penConfig,
   highlighterConfig,
+  laserConfig,
   eraserConfig,
   shapeConfig,
   activeTapeStyleId,
   ruler,
   selection,
+  isLastPage,
+  pageNumber,
+  totalPages,
+  onAddPage,
+  onNextPage,
   onZoomChange,
   onRulerChange,
   onSelectionChange,
@@ -400,13 +422,26 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [activeSnapEdge, setActiveSnapEdge] = useState<RulerEdge | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
+  const [pullProgress, setPullProgress] = useState(0);
 
   // Active gesture state refs (avoid React re-renders during 60fps drawing)
   const drawingStrokeRef = useRef<Stroke | null>(null);
+  const laserStrokesRef = useRef<LaserStroke[]>([]);
+  const activeLaserRef = useRef<LaserStroke | null>(null);
+  const laserRafRef = useRef<number | null>(null);
   const lockedEdgeRef = useRef<RulerEdge | null>(null);
   const holdTimerRef = useRef<number | null>(null);
   const holdAnchorRef = useRef<Point2D | null>(null);
   const snappedToLineRef = useRef(false);
+  const wheelOverscrollRef = useRef(0);
+  const wheelResetTimerRef = useRef<number | null>(null);
+  const touchPullProgressRef = useRef(0);
+  const lastBottomTriggerRef = useRef(0);
+  const bottomNavRef = useRef({ isLastPage, onAddPage, onNextPage });
+
+  useEffect(() => {
+    bottomNavRef.current = { isLastPage, onAddPage, onNextPage };
+  }, [isLastPage, onAddPage, onNextPage]);
   const drawingShapeRef = useRef<ShapeItem | null>(null);
   const drawingTapeStartRef = useRef<Point2D | null>(null);
   const lassoPolygonRef = useRef<Point2D[] | null>(null);
@@ -472,30 +507,66 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
     };
   }, []);
 
-  // Block wheel zoom & scroll when zoom is locked
+  // Block wheel zoom & scroll when zoom is locked; handle pull-to-add-page at bottom
   useEffect(() => {
     const vp = viewportRef.current;
     if (!vp) return;
     const onWheel = (e: WheelEvent) => {
       if (isZoomLocked) {
-        if (e.ctrlKey || e.metaKey) {
-          e.preventDefault();
-          e.stopPropagation();
-        } else {
-          // Lock page position strictly when locked
-          e.preventDefault();
-          e.stopPropagation();
-        }
+        e.preventDefault();
+        e.stopPropagation();
         return;
       }
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
         const delta = e.deltaY < 0 ? 0.1 : -0.1;
         onZoomChange(Math.max(0.4, Math.min(3, Math.round((zoom + delta) * 100) / 100)));
+        return;
+      }
+
+      const maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
+      const atBottom = vp.scrollTop >= maxScroll - 4;
+      if (e.deltaY > 0 && atBottom) {
+        const now = Date.now();
+        if (now - lastBottomTriggerRef.current < 1200) return;
+
+        wheelOverscrollRef.current = Math.min(220, wheelOverscrollRef.current + e.deltaY);
+        const progress = Math.min(1, wheelOverscrollRef.current / 180);
+        setPullProgress(progress);
+
+        if (wheelResetTimerRef.current !== null) {
+          window.clearTimeout(wheelResetTimerRef.current);
+        }
+        wheelResetTimerRef.current = window.setTimeout(() => {
+          wheelOverscrollRef.current = 0;
+          setPullProgress(0);
+          wheelResetTimerRef.current = null;
+        }, 450);
+
+        if (wheelOverscrollRef.current >= 180) {
+          wheelOverscrollRef.current = 0;
+          setPullProgress(0);
+          lastBottomTriggerRef.current = now;
+          const nav = bottomNavRef.current;
+          if (nav.isLastPage) {
+            nav.onAddPage();
+          } else {
+            nav.onNextPage();
+          }
+        }
+      } else if (e.deltaY < 0 && wheelOverscrollRef.current > 0) {
+        wheelOverscrollRef.current = 0;
+        setPullProgress(0);
       }
     };
     vp.addEventListener('wheel', onWheel, { passive: false });
-    return () => vp.removeEventListener('wheel', onWheel);
+    return () => {
+      vp.removeEventListener('wheel', onWheel);
+      if (wheelResetTimerRef.current !== null) {
+        window.clearTimeout(wheelResetTimerRef.current);
+        wheelResetTimerRef.current = null;
+      }
+    };
   }, [isZoomLocked, zoom, onZoomChange, viewportRef]);
 
   // Clear editing text when switching tool or page
@@ -507,6 +578,15 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
 
   useEffect(() => {
     setEditingTextId(null);
+    laserStrokesRef.current = [];
+    activeLaserRef.current = null;
+    if (laserRafRef.current !== null) {
+      cancelAnimationFrame(laserRafRef.current);
+      laserRafRef.current = null;
+    }
+    wheelOverscrollRef.current = 0;
+    touchPullProgressRef.current = 0;
+    setPullProgress(0);
   }, [page.id]);
 
   // 1. Render Background Canvas (Paper template + optional PDF)
@@ -599,6 +679,18 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
           ctx.restore();
         }
       }
+      if (laserStrokesRef.current.length > 0) {
+        const now = Date.now();
+        const alive: LaserStroke[] = [];
+        for (const ls of laserStrokesRef.current) {
+          const alpha = computeLaserOpacity(ls.finishedAt, now, ls.durationMs);
+          if (alpha > 0) {
+            drawLaserStroke(ctx, ls, alpha);
+            alive.push(ls);
+          }
+        }
+        laserStrokesRef.current = alive;
+      }
       if (drawingShapeRef.current) {
         drawShape(ctx, drawingShapeRef.current);
       }
@@ -645,6 +737,28 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
     },
     [renderScale, isDarkPaper, activeTool, eraserConfig.size]
   );
+
+  const ensureLaserLoop = useCallback(() => {
+    if (laserRafRef.current !== null) return;
+    const tick = () => {
+      drawLiveLayer();
+      if (laserStrokesRef.current.length > 0) {
+        laserRafRef.current = requestAnimationFrame(tick);
+      } else {
+        laserRafRef.current = null;
+      }
+    };
+    laserRafRef.current = requestAnimationFrame(tick);
+  }, [drawLiveLayer]);
+
+  useEffect(() => {
+    return () => {
+      if (laserRafRef.current !== null) {
+        cancelAnimationFrame(laserRafRef.current);
+        laserRafRef.current = null;
+      }
+    };
+  }, []);
 
   const clearHoldTimer = useCallback(() => {
     if (holdTimerRef.current !== null) {
@@ -733,6 +847,7 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
     const isDrawingTool =
       activeTool === 'pen' ||
       activeTool === 'highlighter' ||
+      activeTool === 'laser' ||
       activeTool === 'eraser' ||
       activeTool === 'shape' ||
       activeTool === 'lasso' ||
@@ -810,6 +925,34 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
     if (activeTool !== 'lasso') {
       onSelectionChange({ kind: 'none' });
       setEditingTextId(null);
+    }
+
+    if (activeTool === 'laser') {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      activeDrawPointerIdRef.current = e.pointerId;
+      const snap = projectPointToRulerEdge(rawPt, ruler, 24);
+      lockedEdgeRef.current = snap.snapped ? snap.edge : null;
+      setActiveSnapEdge(snap.snapped ? snap.edge : null);
+
+      const pt: StrokePoint = {
+        x: snap.projectedPoint.x,
+        y: snap.projectedPoint.y,
+        pressure: e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5,
+        timestamp: Date.now(),
+      };
+      const clampedSec = Math.max(2, Math.min(15, laserConfig.durationSec));
+      const ls: LaserStroke = {
+        id: createId('ls'),
+        color: laserConfig.color,
+        width: laserConfig.width,
+        durationMs: clampedSec * 1000,
+        points: [pt],
+        finishedAt: null,
+      };
+      laserStrokesRef.current.push(ls);
+      activeLaserRef.current = ls;
+      ensureLaserLoop();
+      return;
     }
 
     if (activeTool === 'pen' || activeTool === 'highlighter') {
@@ -942,12 +1085,44 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
       }
       const vp = viewportRef.current;
       if (!vp) return;
+      const maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
+      const desiredTop = panStateRef.current.scrollTop - (e.clientY - panStateRef.current.sy);
       vp.scrollLeft = panStateRef.current.scrollLeft - (e.clientX - panStateRef.current.sx);
-      vp.scrollTop = panStateRef.current.scrollTop - (e.clientY - panStateRef.current.sy);
+      vp.scrollTop = desiredTop;
+
+      if (e.pointerType === 'touch' && desiredTop > maxScroll + 2) {
+        const pullPx = desiredTop - maxScroll;
+        const progress = Math.min(1, pullPx / 75);
+        touchPullProgressRef.current = progress;
+        setPullProgress(progress);
+      } else if (touchPullProgressRef.current > 0) {
+        touchPullProgressRef.current = 0;
+        setPullProgress(0);
+      }
       return;
     }
 
     const rawPt = getPageCoords(e);
+
+    if (activeLaserRef.current) {
+      if (e.pointerId !== activeDrawPointerIdRef.current) return;
+      let targetPt = rawPt;
+      if (lockedEdgeRef.current && ruler.visible) {
+        targetPt = constrainPointToRulerEdge(rawPt, ruler, lockedEdgeRef.current);
+      }
+      const ls = activeLaserRef.current;
+      const last = ls.points[ls.points.length - 1];
+      if (!last || Math.hypot(targetPt.x - last.x, targetPt.y - last.y) >= 0.4) {
+        ls.points.push({
+          x: targetPt.x,
+          y: targetPt.y,
+          pressure: e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5,
+          timestamp: Date.now(),
+        });
+      }
+      ensureLaserLoop();
+      return;
+    }
 
     if (drawingStrokeRef.current) {
       if (e.pointerId !== activeDrawPointerIdRef.current) return;
@@ -1049,6 +1224,17 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
       }
       if (activeTouchesRef.current.size === 0) {
         panStateRef.current = null;
+        if (touchPullProgressRef.current >= 0.9) {
+          const now = Date.now();
+          if (now - lastBottomTriggerRef.current >= 1200) {
+            lastBottomTriggerRef.current = now;
+            const nav = bottomNavRef.current;
+            if (nav.isLastPage) nav.onAddPage();
+            else nav.onNextPage();
+          }
+        }
+        touchPullProgressRef.current = 0;
+        setPullProgress(0);
       }
     }
 
@@ -1059,6 +1245,15 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
       return;
     }
     activeDrawPointerIdRef.current = null;
+
+    if (activeLaserRef.current) {
+      activeLaserRef.current.finishedAt = Date.now();
+      activeLaserRef.current = null;
+      lockedEdgeRef.current = null;
+      setActiveSnapEdge(null);
+      ensureLaserLoop();
+      return;
+    }
 
     if (drawingStrokeRef.current) {
       const finished = drawingStrokeRef.current;
@@ -1426,7 +1621,13 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
     }
     if (activeTool === 'eraser') return 'none';
     if (activeTool === 'text') return 'text';
-    if (activeTool === 'pen' || activeTool === 'highlighter' || activeTool === 'shape' || activeTool === 'tape') {
+    if (
+      activeTool === 'pen' ||
+      activeTool === 'highlighter' ||
+      activeTool === 'laser' ||
+      activeTool === 'shape' ||
+      activeTool === 'tape'
+    ) {
       return 'crosshair';
     }
     return 'default';
@@ -1453,7 +1654,7 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
 
       {/* Centering wrapper */}
       <div
-        className={`min-w-full min-h-full flex items-start justify-center ${
+        className={`min-w-full min-h-full flex flex-col items-center justify-start ${
           isFullscreen ? 'p-1 sm:p-2' : 'p-8 sm:p-10'
         }`}
         style={{
@@ -2151,6 +2352,61 @@ export const PageCanvasStage: React.FC<PageCanvasStageProps> = ({
               onClose={() => onRulerChange({ ...ruler, visible: false })}
             />
           </div>
+        </div>
+
+        {/* Bottom Pull-to-Add / Next Page Footer */}
+        <div
+          className="mt-4 mb-8 shrink-0 flex flex-col items-center gap-2"
+          style={{ width: page.width * zoom }}
+        >
+          {isLastPage ? (
+            <button
+              type="button"
+              onClick={onAddPage}
+              className="relative w-full overflow-hidden rounded-xl border-2 border-dashed border-stone-300 hover:border-teal-600 bg-white/75 hover:bg-teal-50/80 px-4 py-4 flex flex-col items-center justify-center gap-1 text-stone-600 hover:text-teal-800 transition-colors cursor-pointer"
+            >
+              {pullProgress > 0 && (
+                <div
+                  className="absolute inset-y-0 left-0 bg-teal-500/18 transition-[width] duration-75 pointer-events-none"
+                  style={{ width: `${Math.round(pullProgress * 100)}%` }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-1.5 text-sm font-bold">
+                <Plus className="w-4 h-4" />
+                {pullProgress >= 0.85
+                  ? `Thả ra để tạo trang ${totalPages + 1}`
+                  : `Thêm trang mới (Trang ${totalPages + 1})`}
+              </span>
+              <span className="relative z-10 text-[11px] text-stone-500">
+                Kéo tiếp xuống cuối trang hoặc nhấn vào đây để tạo trang mới
+              </span>
+            </button>
+          ) : (
+            <div className="w-full flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onNextPage}
+                className="relative flex-1 overflow-hidden rounded-xl border border-stone-300 hover:border-teal-500 bg-white/80 hover:bg-teal-50/70 px-4 py-3 flex items-center justify-center gap-1.5 text-xs font-bold text-stone-700 hover:text-teal-800 transition-colors cursor-pointer"
+              >
+                {pullProgress > 0 && (
+                  <div
+                    className="absolute inset-y-0 left-0 bg-teal-500/18 transition-[width] duration-75 pointer-events-none"
+                    style={{ width: `${Math.round(pullProgress * 100)}%` }}
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-1.5">
+                  Trang tiếp theo (Trang {pageNumber + 1}) <ArrowRight className="w-3.5 h-3.5" />
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={onAddPage}
+                className="rounded-xl border-2 border-dashed border-stone-300 hover:border-teal-600 bg-white/80 hover:bg-teal-50/80 px-3.5 py-3 flex items-center gap-1 text-xs font-bold text-teal-800 transition-colors cursor-pointer shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" /> Trang mới
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

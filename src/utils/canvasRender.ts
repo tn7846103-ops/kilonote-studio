@@ -1,6 +1,6 @@
 import { PAPER_COLORS } from '../constants/templates';
-import { PaperColor, PaperTemplate, ShapeItem, Stroke } from '../types/models';
-import { computeSegmentWidth, isDotStroke } from './geometry';
+import { LaserStroke, PaperColor, PaperTemplate, ShapeItem, Stroke } from '../types/models';
+import { computeSegmentWidth, distance, isDotStroke } from './geometry';
 
 export function drawPaperBackground(
   ctx: CanvasRenderingContext2D,
@@ -383,6 +383,87 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: ShapeItem): void
       ctx.fill();
     }
     ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+export function drawLaserStroke(
+  ctx: CanvasRenderingContext2D,
+  stroke: LaserStroke,
+  alpha: number
+): void {
+  const pts = stroke.points;
+  if (pts.length === 0 || alpha <= 0) return;
+
+  const isDot =
+    pts.length === 1 ||
+    pts.every((p) => distance(pts[0], p) < Math.max(1.5, stroke.width * 0.4));
+
+  const tracePath = () => {
+    ctx.beginPath();
+    if (isDot) {
+      const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+      const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+      ctx.arc(cx, cy, Math.max(2, stroke.width * 0.55), 0, Math.PI * 2);
+      return;
+    }
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = (pts[i].x + pts[i + 1].x) * 0.5;
+      const my = (pts[i].y + pts[i + 1].y) * 0.5;
+      ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+    }
+    ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+  };
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Layer 1: Wide outer neon halo
+  ctx.strokeStyle = stroke.color;
+  ctx.fillStyle = stroke.color;
+  ctx.shadowColor = stroke.color;
+  ctx.shadowBlur = stroke.width * 3.2;
+  ctx.globalAlpha = alpha * 0.42;
+  ctx.lineWidth = stroke.width * 2.4;
+  tracePath();
+  if (isDot) ctx.fill();
+  else ctx.stroke();
+
+  // Layer 2: Mid vivid color glow
+  ctx.shadowBlur = stroke.width * 1.6;
+  ctx.globalAlpha = alpha * 0.9;
+  ctx.lineWidth = stroke.width * 1.25;
+  tracePath();
+  if (isDot) ctx.fill();
+  else ctx.stroke();
+
+  // Layer 3: Crisp white luminous core
+  ctx.shadowBlur = stroke.width * 0.6;
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.globalAlpha = alpha;
+  ctx.lineWidth = Math.max(1.6, stroke.width * 0.48);
+  tracePath();
+  if (isDot) ctx.fill();
+  else ctx.stroke();
+
+  // Glowing tip orb while actively drawing
+  if (stroke.finishedAt === null) {
+    const tip = pts[pts.length - 1];
+    const r = Math.max(7, stroke.width * 1.6);
+    const grad = ctx.createRadialGradient(tip.x, tip.y, 0, tip.x, tip.y, r);
+    grad.addColorStop(0, '#FFFFFF');
+    grad.addColorStop(0.45, stroke.color);
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(tip.x, tip.y, r, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   ctx.restore();

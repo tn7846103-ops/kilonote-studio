@@ -14,6 +14,7 @@ import {
   PenTool,
   Shapes,
   Smile,
+  Sparkles,
   Square,
   Star,
   Trash2,
@@ -22,6 +23,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_HIGHLIGHTER_COLORS,
+  DEFAULT_LASER_COLORS,
   DEFAULT_PEN_COLORS,
   PEN_STYLES,
   SHAPE_TYPES,
@@ -32,6 +34,7 @@ import {
 import {
   EraserConfig,
   HighlighterConfig,
+  LaserConfig,
   PenConfig,
   ShapeConfig,
   ShapeType,
@@ -42,6 +45,7 @@ interface ToolRibbonProps {
   activeTool: ToolType;
   penConfig: PenConfig;
   highlighterConfig: HighlighterConfig;
+  laserConfig: LaserConfig;
   eraserConfig: EraserConfig;
   shapeConfig: ShapeConfig;
   activeTapeStyleId: string;
@@ -49,6 +53,7 @@ interface ToolRibbonProps {
   onSelectTool: (tool: ToolType) => void;
   onPenChange: (next: PenConfig) => void;
   onHighlighterChange: (next: HighlighterConfig) => void;
+  onLaserChange: (next: LaserConfig) => void;
   onEraserChange: (next: EraserConfig) => void;
   onClearStrokes: () => void;
   onShapeChange: (next: ShapeConfig) => void;
@@ -61,6 +66,7 @@ interface ToolRibbonProps {
 const TOOL_ITEMS: { id: ToolType; label: string; icon: React.ReactNode }[] = [
   { id: 'pen', label: 'Bút viết', icon: <PenTool className="w-4 h-4" /> },
   { id: 'highlighter', label: 'Bút nhớ', icon: <Highlighter className="w-4 h-4" /> },
+  { id: 'laser', label: 'Ánh sáng', icon: <Sparkles className="w-4 h-4" /> },
   { id: 'eraser', label: 'Tẩy', icon: <Eraser className="w-4 h-4" /> },
   { id: 'lasso', label: 'Lasso', icon: <Lasso className="w-4 h-4" /> },
   { id: 'shape', label: 'Hình khối', icon: <Shapes className="w-4 h-4" /> },
@@ -94,6 +100,7 @@ export const ToolRibbon: React.FC<ToolRibbonProps> = ({
   activeTool,
   penConfig,
   highlighterConfig,
+  laserConfig,
   eraserConfig,
   shapeConfig,
   activeTapeStyleId,
@@ -101,6 +108,7 @@ export const ToolRibbon: React.FC<ToolRibbonProps> = ({
   onSelectTool,
   onPenChange,
   onHighlighterChange,
+  onLaserChange,
   onEraserChange,
   onClearStrokes,
   onShapeChange,
@@ -311,6 +319,83 @@ export const ToolRibbon: React.FC<ToolRibbonProps> = ({
               />
               Kẻ thẳng tự động
             </label>
+          </>
+        )}
+
+        {activeTool === 'laser' && (
+          <>
+            <div className="flex items-center gap-1.5">
+              {DEFAULT_LASER_COLORS.map((color) => (
+                <button
+                  key={color}
+                  onClick={() => onLaserChange({ ...laserConfig, color })}
+                  className={`w-6 h-6 rounded-full border transition-transform cursor-pointer ${
+                    laserConfig.color.toLowerCase() === color.toLowerCase()
+                      ? 'scale-120 border-stone-800 ring-2 ring-stone-200'
+                      : 'border-stone-300 hover:scale-110'
+                  }`}
+                  style={{
+                    backgroundColor: color,
+                    boxShadow: `0 0 8px ${color}88`,
+                  }}
+                />
+              ))}
+              <input
+                type="color"
+                value={laserConfig.color}
+                onChange={(e) => onLaserChange({ ...laserConfig, color: e.target.value })}
+                className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent p-0"
+                title="Chọn màu ánh sáng tùy chỉnh"
+              />
+            </div>
+
+            <div className="h-4 w-px bg-stone-200" />
+
+            <label className="flex items-center gap-1.5 text-stone-600">
+              <span>Độ dày</span>
+              <input
+                type="range"
+                min={3}
+                max={14}
+                step={1}
+                value={laserConfig.width}
+                onChange={(e) =>
+                  onLaserChange({
+                    ...laserConfig,
+                    width: parseInt(e.target.value, 10),
+                  })
+                }
+                className="w-18 accent-teal-700"
+              />
+              <span className="tabular-nums w-8">{laserConfig.width}px</span>
+            </label>
+
+            <div className="h-4 w-px bg-stone-200" />
+
+            <label className="flex items-center gap-2 text-stone-700 font-medium">
+              <span>Biến mất sau</span>
+              <input
+                type="range"
+                min={2}
+                max={15}
+                step={1}
+                value={laserConfig.durationSec}
+                onChange={(e) =>
+                  onLaserChange({
+                    ...laserConfig,
+                    durationSec: Math.max(2, Math.min(15, parseInt(e.target.value, 10) || 2)),
+                  })
+                }
+                className="w-28 accent-rose-500"
+              />
+              <span className="tabular-nums font-bold text-rose-600 min-w-[48px]">
+                {laserConfig.durationSec} giây
+              </span>
+            </label>
+
+            <span className="hidden lg:inline text-[11px] text-stone-500">
+              Nét phát sáng tạm thời, tự mờ đi và không lưu lên trang.
+            </span>
           </>
         )}
 

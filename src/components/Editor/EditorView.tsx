@@ -34,6 +34,7 @@ import {
   FlashcardRating,
   HighlighterConfig,
   ImageItem,
+  LaserConfig,
   Notebook,
   Page,
   PaperColor,
@@ -123,6 +124,11 @@ export const EditorView: React.FC<EditorViewProps> = ({
     width: 22,
     opacity: 0.42,
     straightLine: true,
+  });
+  const [laserConfig, setLaserConfig] = useState<LaserConfig>({
+    color: '#FF2D55',
+    width: 5,
+    durationSec: 4,
   });
   const [eraserConfig, setEraserConfig] = useState<EraserConfig>({
     mode: 'stroke',
@@ -587,12 +593,16 @@ export const EditorView: React.FC<EditorViewProps> = ({
     const nextPages = [...pages, newPage];
     setPages(nextPages);
     setCurrentPageId(newPage.id);
+    window.setTimeout(() => {
+      viewportRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }, 30);
     onNotebookUpdated({
       ...notebook,
       pageCount: nextPages.length,
       updatedAt: Date.now(),
     });
     onPagesChanged();
+    onNotify(`Đã thêm trang ${nextPages.length}`, 'success');
   };
 
   const handleDuplicatePage = async (pageId: string) => {
@@ -1085,6 +1095,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
           activeTool={activeTool}
           penConfig={penConfig}
           highlighterConfig={highlighterConfig}
+          laserConfig={laserConfig}
           eraserConfig={eraserConfig}
           shapeConfig={shapeConfig}
           activeTapeStyleId={activeTapeStyleId}
@@ -1095,6 +1106,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
           }}
           onPenChange={setPenConfig}
           onHighlighterChange={setHighlighterConfig}
+          onLaserChange={setLaserConfig}
           onEraserChange={setEraserConfig}
           onClearStrokes={() => {
             if (confirm('Xóa tất cả nét viết và hình khối trên trang này?')) {
@@ -1158,11 +1170,24 @@ export const EditorView: React.FC<EditorViewProps> = ({
           activeTool={activeTool}
           penConfig={penConfig}
           highlighterConfig={highlighterConfig}
+          laserConfig={laserConfig}
           eraserConfig={eraserConfig}
           shapeConfig={shapeConfig}
           activeTapeStyleId={activeTapeStyleId}
           ruler={ruler}
           selection={selection}
+          isLastPage={currentPageIndex === pages.length - 1}
+          pageNumber={currentPageIndex + 1}
+          totalPages={pages.length}
+          onAddPage={handleAddPage}
+          onNextPage={() => {
+            if (currentPageIndex < pages.length - 1) {
+              setCurrentPageId(pages[currentPageIndex + 1].id);
+              window.setTimeout(() => {
+                viewportRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+              }, 30);
+            }
+          }}
           onZoomChange={setZoom}
           onRulerChange={setRuler}
           onSelectionChange={setSelection}
