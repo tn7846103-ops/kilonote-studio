@@ -159,10 +159,17 @@ export const EditorView: React.FC<EditorViewProps> = ({
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const saveTimerRef = useRef<number | null>(null);
-  const pendingSaveRef = useRef<Page | null>(null);
+  const pendingSavesRef = useRef<Map<string, Page>>(new Map());
+  const pagesRef = useRef<Page[]>(pages);
+  const scrollSeqRef = useRef(0);
+  const [scrollRequest, setScrollRequest] = useState<{ pageId: string; seq: number } | null>(null);
   const sidebarBeforeFsRef = useRef(true);
   const isFullscreenRef = useRef(isFullscreen);
   const isZoomLockedRef = useRef(isZoomLocked);
+
+  useEffect(() => {
+    pagesRef.current = pages;
+  }, [pages]);
 
   useEffect(() => {
     isFullscreenRef.current = isFullscreen;
@@ -172,12 +179,20 @@ export const EditorView: React.FC<EditorViewProps> = ({
     isZoomLockedRef.current = isZoomLocked;
   }, [isZoomLocked]);
 
+  const jumpToPage = useCallback((pageId: string) => {
+    setSelection({ kind: 'none' });
+    setCurrentPageId(pageId);
+    scrollSeqRef.current += 1;
+    setScrollRequest({ pageId, seq: scrollSeqRef.current });
+  }, []);
+
   // Keep synced when switching to a specific page from global search
   useEffect(() => {
     if (initialPageId && pages.some((p) => p.id === initialPageId)) {
-      setCurrentPageId(initialPageId);
+      jumpToPage(initialPageId);
     }
-  }, [initialPageId, pages]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPageId]);
 
   const currentPageIndex = useMemo(
     () => Math.max(0, pages.findIndex((p) => p.id === currentPageId)),
@@ -277,16 +292,16 @@ export const EditorView: React.FC<EditorViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notebook.id]);
 
-  // Flush pending debounced save immediately on unmount or back
+  // Flush pending debounced saves for all dirty pages immediately
   const flushPendingSave = useCallback(async () => {
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    if (pendingSaveRef.current) {
-      const toSave = pendingSaveRef.current;
-      pendingSaveRef.current = null;
-      await savePage(toSave);
+    if (pendingSavesRef.current.size > 0) {
+      const toSave = Array.from(pendingSavesRef.current.values());
+      pendingSavesRef.current.clear();
+      await savePages(toSave);
       onNotebookUpdated({ ...notebook, updatedAt: Date.now() });
       setSaveStatus('saved');
     }
@@ -295,22 +310,23 @@ export const EditorView: React.FC<EditorViewProps> = ({
   useEffect(() => {
     return () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      if (pendingSaveRef.current) {
-        savePage(pendingSaveRef.current).catch(() => {});
+      if (pendingSavesRef.current.size > 0) {
+        savePages(Array.from(pendingSavesRef.current.values())).catch(() => {});
+        pendingSavesRef.current.clear();
       }
     };
   }, []);
 
   const scheduleSave = useCallback(
     (updated: Page) => {
-      pendingSaveRef.current = updated;
+      pendingSavesRef.current.set(updated.id, updated);
       setSaveStatus('saving');
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(async () => {
-        const toSave = pendingSaveRef.current;
-        pendingSaveRef.current = null;
-        if (!toSave) return;
-        await savePage(toSave);
+        if (pendingSavesRef.current.size === 0) return;
+        const toSave = Array.from(pendingSavesRef.current.values());
+        pendingSavesRef.current.clear();
+        await savePages(toSave);
         onNotebookUpdated({ ...notebook, updatedAt: Date.now() });
         setSaveStatus('saved');
       }, 350);
@@ -318,20 +334,21 @@ export const EditorView: React.FC<EditorViewProps> = ({
     [notebook, onNotebookUpdated]
   );
 
-  const commitHistorySnapshot = useCallback(() => {
-    if (!currentPage) return;
-    const stack = undoStackRef.current.get(currentPage.id) ?? [];
-    stack.push(clonePage(currentPage));
+  const commitHistorySnapshotById = useCallback((targetPageId: string) => {
+    const target = pagesRef.current.find((p) => p.id === targetPageId);
+    if (!target) return;
+    const stack = undoStackRef.current.get(target.id) ?? [];
+    stack.push(clonePage(target));
     if (stack.length > MAX_HISTORY) stack.shift();
-    undoStackRef.current.set(currentPage.id, stack);
-    redoStackRef.current.set(currentPage.id, []);
+    undoStackRef.current.set(target.id, stack);
+    redoStackRef.current.set(target.id, []);
     setHistoryTick((t) => t + 1);
-  }, [currentPage]);
+  }, []);
 
-  const handleUpdatePage = useCallback(
-    (updater: (prev: Page) => Page, recordHistory = false) => {
+  const handleUpdatePageById = useCallback(
+    (targetPageId: string, updater: (prev: Page) => Page, recordHistory = false) => {
       setPages((prevList) => {
-        const idx = prevList.findIndex((p) => p.id === currentPageId);
+        const idx = prevList.findIndex((p) => p.id === targetPageId);
         if (idx === -1) return prevList;
         const oldPage = prevList[idx];
         const nextPage = updater(oldPage);
@@ -352,7 +369,14 @@ export const EditorView: React.FC<EditorViewProps> = ({
         return copy;
       });
     },
-    [currentPageId, scheduleSave]
+    [scheduleSave]
+  );
+
+  const handleUpdatePage = useCallback(
+    (updater: (prev: Page) => Page, recordHistory = false) => {
+      handleUpdatePageById(currentPageId, updater, recordHistory);
+    },
+    [currentPageId, handleUpdatePageById]
   );
 
   const canUndo = (undoStackRef.current.get(currentPage?.id ?? '')?.length ?? 0) > 0;
@@ -592,10 +616,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
     await savePage(newPage);
     const nextPages = [...pages, newPage];
     setPages(nextPages);
-    setCurrentPageId(newPage.id);
-    window.setTimeout(() => {
-      viewportRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-    }, 30);
+    window.setTimeout(() => jumpToPage(newPage.id), 60);
     onNotebookUpdated({
       ...notebook,
       pageCount: nextPages.length,
@@ -619,7 +640,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
     const reordered = nextPages.map((p, idx) => ({ ...p, order: idx }));
     await savePages(reordered);
     setPages(reordered);
-    setCurrentPageId(dup.id);
+    window.setTimeout(() => jumpToPage(dup.id), 60);
     onNotebookUpdated({
       ...notebook,
       pageCount: reordered.length,
@@ -736,7 +757,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       await savePages(newPages);
       const all = [...pages, ...newPages];
       setPages(all);
-      setCurrentPageId(newPages[0].id);
+      window.setTimeout(() => jumpToPage(newPages[0].id), 60);
       onNotebookUpdated({
         ...notebook,
         hasPdf: true,
@@ -882,7 +903,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
             <div className="flex items-center bg-stone-100 rounded-lg p-0.5">
               <button
                 onClick={() =>
-                  currentPageIndex > 0 && setCurrentPageId(pages[currentPageIndex - 1].id)
+                  currentPageIndex > 0 && jumpToPage(pages[currentPageIndex - 1].id)
                 }
                 disabled={currentPageIndex <= 0}
                 className="p-1 rounded-md hover:bg-white disabled:opacity-35 text-stone-700 cursor-pointer"
@@ -895,7 +916,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
               <button
                 onClick={() =>
                   currentPageIndex < pages.length - 1 &&
-                  setCurrentPageId(pages[currentPageIndex + 1].id)
+                  jumpToPage(pages[currentPageIndex + 1].id)
                 }
                 disabled={currentPageIndex >= pages.length - 1}
                 className="p-1 rounded-md hover:bg-white disabled:opacity-35 text-stone-700 cursor-pointer"
@@ -1036,11 +1057,11 @@ export const EditorView: React.FC<EditorViewProps> = ({
           onRenameNotebook={(title) => onNotebookUpdated({ ...notebook, title, updatedAt: Date.now() })}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
           onPrevPage={() =>
-            currentPageIndex > 0 && setCurrentPageId(pages[currentPageIndex - 1].id)
+            currentPageIndex > 0 && jumpToPage(pages[currentPageIndex - 1].id)
           }
           onNextPage={() =>
             currentPageIndex < pages.length - 1 &&
-            setCurrentPageId(pages[currentPageIndex + 1].id)
+            jumpToPage(pages[currentPageIndex + 1].id)
           }
           onToggleBookmark={() => handleToggleBookmarkById(currentPage.id)}
           onZoomChange={setZoom}
@@ -1131,8 +1152,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
             currentPageId={currentPage.id}
             assetsMap={assetsMap}
             onSelectPage={(id) => {
-              setSelection({ kind: 'none' });
-              setCurrentPageId(id);
+              jumpToPage(id);
             }}
             onAddPage={handleAddPage}
             onDuplicatePage={handleDuplicatePage}
@@ -1161,7 +1181,9 @@ export const EditorView: React.FC<EditorViewProps> = ({
         </button>
 
         <PageCanvasStage
-          page={currentPage}
+          pages={pages}
+          activePageId={currentPage.id}
+          scrollRequest={scrollRequest}
           assetsMap={assetsMap}
           zoom={zoom}
           isZoomLocked={isZoomLocked}
@@ -1176,23 +1198,18 @@ export const EditorView: React.FC<EditorViewProps> = ({
           activeTapeStyleId={activeTapeStyleId}
           ruler={ruler}
           selection={selection}
-          isLastPage={currentPageIndex === pages.length - 1}
-          pageNumber={currentPageIndex + 1}
-          totalPages={pages.length}
-          onAddPage={handleAddPage}
-          onNextPage={() => {
-            if (currentPageIndex < pages.length - 1) {
-              setCurrentPageId(pages[currentPageIndex + 1].id);
-              window.setTimeout(() => {
-                viewportRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-              }, 30);
+          onActivePageChange={(id) => {
+            if (id !== currentPageId) {
+              setCurrentPageId(id);
+              setSelection({ kind: 'none' });
             }
           }}
+          onAddPage={handleAddPage}
           onZoomChange={setZoom}
           onRulerChange={setRuler}
           onSelectionChange={setSelection}
-          onUpdatePage={handleUpdatePage}
-          onCommitHistorySnapshot={commitHistorySnapshot}
+          onUpdatePageById={handleUpdatePageById}
+          onCommitHistorySnapshotById={commitHistorySnapshotById}
           onCreateFlashcardFromText={(text) => {
             setFlashcardDraft(text);
             setFlashcardOpen(true);
@@ -1212,7 +1229,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
           onDeleteCard={handleDeleteFlashcard}
           onRateCard={handleRateFlashcard}
           onJumpToPage={(_nbId, pgId) => {
-            if (pages.some((p) => p.id === pgId)) setCurrentPageId(pgId);
+            if (pages.some((p) => p.id === pgId)) jumpToPage(pgId);
           }}
         />
       </div>
