@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { App as CapApp } from '@capacitor/app';
 import { BookshelfView } from './components/Bookshelf/BookshelfView';
 import { GlobalSearchModal } from './components/Common/GlobalSearchModal';
+import { NotebookTabsBar } from './components/Common/NotebookTabsBar';
 import { EditorView } from './components/Editor/EditorView';
 import { FlashcardDrawer } from './components/Editor/FlashcardDrawer';
 import {
@@ -34,6 +36,7 @@ import {
   PaperTemplate,
 } from './types/models';
 import { exportWorkspaceBackup, importWorkspaceBackup } from './utils/backup';
+import { configureNativeStatusBar, isNativeAndroid } from './utils/nativeAndroid';
 import { inspectPdfFile } from './utils/pdfService';
 
 interface ToastMessage {
@@ -49,15 +52,28 @@ export const App: React.FC = () => {
   const [allPages, setAllPages] = useState<Page[]>([]);
   const [allFlashcards, setAllFlashcards] = useState<Flashcard[]>([]);
 
+  const [activeView, setActiveView] = useState<'bookshelf' | 'editor'>('bookshelf');
+  const [openTabIds, setOpenTabIds] = useState<string[]>([]);
   const [activeNotebookId, setActiveNotebookId] = useState<string | null>(null);
   const [activeNotebookPages, setActiveNotebookPages] = useState<Page[]>([]);
   const [activeNotebookCards, setActiveNotebookCards] = useState<Flashcard[]>([]);
   const [jumpPageId, setJumpPageId] = useState<string | undefined>(undefined);
   const [openEditorFlashcards, setOpenEditorFlashcards] = useState(false);
+  const [editorFullscreen, setEditorFullscreen] = useState(false);
+  const tabPageMapRef = useRef<Record<string, string>>({});
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [globalFlashcardsOpen, setGlobalFlashcardsOpen] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const activeViewRef = useRef(activeView);
+  const searchOpenRef = useRef(searchOpen);
+  useEffect(() => {
+    activeViewRef.current = activeView;
+  }, [activeView]);
+  useEffect(() => {
+    searchOpenRef.current = searchOpen;
+  }, [searchOpen]);
 
   const notify = useCallback(
     (text: string, tone: 'info' | 'success' | 'error' = 'info') => {
@@ -84,12 +100,36 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    configureNativeStatusBar();
     (async () => {
       await seedInitialDataIfEmpty();
       await refreshAll();
       setLoading(false);
     })();
   }, [refreshAll]);
+
+  // Native Android hardware back button handling
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    let disposed = false;
+    let handle: { remove: () => Promise<void> } | null = null;
+    CapApp.addListener('backButton', () => {
+      if (searchOpenRef.current) {
+        setSearchOpen(false);
+      } else if (activeViewRef.current === 'editor') {
+        setActiveView('bookshelf');
+      } else {
+        CapApp.exitApp();
+      }
+    }).then((h) => {
+      if (disposed) h.remove();
+      else handle = h;
+    });
+    return () => {
+      disposed = true;
+      handle?.remove();
+    };
+  }, []);
 
   // Global Ctrl+K shortcut for search
   useEffect(() => {
@@ -142,10 +182,12 @@ export const App: React.FC = () => {
         setActiveNotebookPages(pgs);
       }
       setActiveNotebookCards(fcs);
-      setJumpPageId(pageId);
+      setOpenTabIds((prev) => (prev.includes(notebookId) ? prev : [...prev, notebookId]));
+      setJumpPageId(pageId ?? tabPageMapRef.current[notebookId]);
       setOpenEditorFlashcards(openCards);
       setGlobalFlashcardsOpen(false);
       setActiveNotebookId(notebookId);
+      setActiveView('editor');
     },
     []
   );
@@ -229,8 +271,31 @@ export const App: React.FC = () => {
     notify('Đã nhân bản sổ tay', 'success');
   };
 
+  const handleCloseTab = useCallback(
+    async (notebookId: string) => {
+      const remaining = openTabIds.filter((id) => id !== notebookId);
+      setOpenTabIds(remaining);
+      delete tabPageMapRef.current[notebookId];
+      if (activeNotebookId === notebookId) {
+        if (remaining.length > 0 && activeView === 'editor') {
+          await handleOpenNotebook(remaining[remaining.length - 1]);
+        } else {
+          setActiveNotebookId(null);
+          setActiveView('bookshelf');
+        }
+      }
+    },
+    [openTabIds, activeNotebookId, activeView, handleOpenNotebook]
+  );
+
   const handleDeleteNotebook = async (notebookId: string) => {
     await deleteNotebookCascade(notebookId);
+    setOpenTabIds((prev) => prev.filter((id) => id !== notebookId));
+    delete tabPageMapRef.current[notebookId];
+    if (activeNotebookId === notebookId) {
+      setActiveNotebookId(null);
+      setActiveView('bookshelf');
+    }
     await refreshAll();
     notify('Đã xóa sổ tay', 'info');
   };
@@ -348,6 +413,14 @@ export const App: React.FC = () => {
     [notebooks, activeNotebookId]
   );
 
+  const openNotebooks = useMemo(
+    () =>
+      openTabIds
+        .map((id) => notebooks.find((n) => n.id === id))
+        .filter((n): n is Notebook => Boolean(n)),
+    [openTabIds, notebooks]
+  );
+
   if (loading) {
     return (
       <div className="h-full w-full flex flex-col items-center justify-center bg-[#F6F3EE] text-stone-700">
@@ -358,8 +431,33 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="h-full w-full overflow-hidden relative">
-      {activeNotebook ? (
+    <div className="h-full w-full flex flex-col overflow-hidden relative">
+      {!editorFullscreen && (
+        <NotebookTabsBar
+          activeView={activeView}
+          activeNotebookId={activeNotebookId}
+          openNotebooks={openNotebooks}
+          onSelectBookshelf={async () => {
+            setActiveView('bookshelf');
+            await refreshAll();
+          }}
+          onSelectNotebook={(id) => {
+            if (id === activeNotebookId) {
+              setActiveView('editor');
+            } else {
+              handleOpenNotebook(id);
+            }
+          }}
+          onCloseTab={handleCloseTab}
+          onQuickAddTab={async () => {
+            setActiveView('bookshelf');
+            await refreshAll();
+          }}
+        />
+      )}
+
+      <div className="flex-1 min-h-0 overflow-hidden relative">
+      {activeView === 'editor' && activeNotebook ? (
         <EditorView
           key={activeNotebook.id}
           notebook={activeNotebook}
@@ -368,9 +466,15 @@ export const App: React.FC = () => {
           initialFlashcards={activeNotebookCards}
           initialFlashcardsOpen={openEditorFlashcards}
           onBack={async () => {
-            setActiveNotebookId(null);
+            setActiveView('bookshelf');
             await refreshAll();
           }}
+          onCurrentPageChange={(pgId) => {
+            if (activeNotebook.id && pgId) {
+              tabPageMapRef.current[activeNotebook.id] = pgId;
+            }
+          }}
+          onFullscreenChange={setEditorFullscreen}
           onNotebookUpdated={handleUpdateNotebook}
           onPagesChanged={refreshAll}
           onFlashcardsChanged={refreshAll}
@@ -432,6 +536,7 @@ export const App: React.FC = () => {
           />
         </div>
       )}
+      </div>
 
       <GlobalSearchModal
         open={searchOpen}

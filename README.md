@@ -26,3 +26,19 @@ npm run build
 
 ## Triển khai GitHub Pages
 Trang web được phục vụ trực tiếp từ nhánh `gh-pages`. Khi cập nhật code trên máy, build lại với `VITE_BASE_PATH=/kilonote-studio/` rồi đẩy thư mục `dist/` lên nhánh `gh-pages`.
+
+## Build file Android APK (Capacitor)
+Dự án Android đã được đóng gói sẵn trong thư mục `android/` (kèm plugin `@capacitor/app`, `@capacitor/status-bar`, `@capacitor/filesystem`, `@capacitor/share`).
+
+### Cách 1: Build APK tự động trên GitHub Actions (không cần cài Android Studio)
+1. Cấp quyền `workflow` cho GitHub CLI (hoặc copy thủ công file `docs/build-android-apk.yml` vào `.github/workflows/build-android-apk.yml` trên giao diện web GitHub):
+   ```bash
+   gh auth refresh -h github.com -s workflow
+   ```
+2. Đẩy file workflow lên nhánh `main` và mở tab **Actions** trên GitHub -> chọn **Build KiloNote Studio Android APK** -> tải artifact **`KiloNote-Studio-debug-apk`** (chứa file `app-debug.apk` cài trực tiếp lên tablet Android).
+
+### Cách 2: Build trên máy bằng Android Studio
+```bash
+npm run cap:sync
+```
+Mở thư mục `android/` bằng **Android Studio**, chờ Gradle đồng bộ xong rồi chọn **Build → Build Bundle(s) / APK(s) → Build APK(s)**.

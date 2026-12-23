@@ -9,6 +9,7 @@ import {
   getSettings,
 } from '../db/storage';
 import { AssetRecord, BackupBundle, SerializedAssetRecord } from '../types/models';
+import { downloadOrShareBlob } from './nativeAndroid';
 
 export function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -72,14 +73,7 @@ export async function exportWorkspaceBackup(): Promise<{
   const json = JSON.stringify(bundle);
   const blob = new Blob([json], { type: 'application/json' });
   const dateStr = new Date().toISOString().slice(0, 10);
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `kilonote-backup-${dateStr}.kilonote.json`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  await downloadOrShareBlob(blob, `kilonote-backup-${dateStr}.kilonote.json`, 'application/json');
 
   return {
     notebookCount: notebooks.length,

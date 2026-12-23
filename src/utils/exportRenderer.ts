@@ -7,6 +7,7 @@ import {
 } from '../constants/templates';
 import { AssetRecord, Notebook, Page } from '../types/models';
 import { drawPaperBackground, drawShape, drawStroke } from './canvasRender';
+import { downloadOrShareBlob } from './nativeAndroid';
 import { renderPdfPageToCanvas } from './pdfService';
 
 function loadHtmlImage(src: string): Promise<HTMLImageElement> {
@@ -211,14 +212,8 @@ export async function exportPageAsPng(
   const canvas = await renderFullPageToCanvas(page, assetsMap, 2);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) return;
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename.endsWith('.png') ? filename : `${filename}.png`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const finalName = filename.endsWith('.png') ? filename : `${filename}.png`;
+  await downloadOrShareBlob(blob, finalName, 'image/png');
 }
 
 export async function exportNotebookAsPdf(
@@ -252,5 +247,6 @@ export async function exportNotebookAsPdf(
   }
 
   const safeName = notebook.title.replace(/[<>:"/\\|?*]+/g, '_').trim() || 'KiloNote';
-  doc.save(`${safeName}.pdf`);
+  const pdfBlob = doc.output('blob');
+  await downloadOrShareBlob(pdfBlob, `${safeName}.pdf`, 'application/pdf');
 }

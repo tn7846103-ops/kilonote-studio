@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">KiloNote Studio</string>
+    <string name="title_activity_main">KiloNote Studio</string>
+    <string name="package_name">com.kilonotestudio.app</string>
+    <string name="custom_url_scheme">com.kilonotestudio.app</string>
+</resources>

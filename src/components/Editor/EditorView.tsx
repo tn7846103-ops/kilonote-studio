@@ -47,6 +47,7 @@ import {
   ToolType,
 } from '../../types/models';
 import { exportNotebookAsPdf, exportPageAsPng } from '../../utils/exportRenderer';
+import { setNativeFullscreen } from '../../utils/nativeAndroid';
 import { inspectPdfFile } from '../../utils/pdfService';
 import { FlashcardDrawer } from './FlashcardDrawer';
 import { PageCanvasStage } from './PageCanvasStage';
@@ -62,6 +63,8 @@ interface EditorViewProps {
   initialFlashcards: Flashcard[];
   initialFlashcardsOpen?: boolean;
   onBack: () => void;
+  onCurrentPageChange?: (pageId: string) => void;
+  onFullscreenChange?: (isFs: boolean) => void;
   onNotebookUpdated: (nb: Notebook) => void;
   onPagesChanged: () => void;
   onFlashcardsChanged: () => void;
@@ -82,6 +85,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
   initialFlashcards,
   initialFlashcardsOpen = false,
   onBack,
+  onCurrentPageChange,
+  onFullscreenChange,
   onNotebookUpdated,
   onPagesChanged,
   onFlashcardsChanged,
@@ -173,7 +178,20 @@ export const EditorView: React.FC<EditorViewProps> = ({
 
   useEffect(() => {
     isFullscreenRef.current = isFullscreen;
-  }, [isFullscreen]);
+    onFullscreenChange?.(isFullscreen);
+    setNativeFullscreen(isFullscreen);
+  }, [isFullscreen, onFullscreenChange]);
+
+  useEffect(() => {
+    return () => {
+      onFullscreenChange?.(false);
+      setNativeFullscreen(false);
+    };
+  }, [onFullscreenChange]);
+
+  useEffect(() => {
+    onCurrentPageChange?.(currentPageId);
+  }, [currentPageId, onCurrentPageChange]);
 
   useEffect(() => {
     isZoomLockedRef.current = isZoomLocked;
