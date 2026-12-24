@@ -1,6 +1,7 @@
 import { PAPER_COLORS } from '../constants/templates';
 import { LaserStroke, PaperColor, PaperTemplate, ShapeItem, Stroke } from '../types/models';
-import { computeSegmentWidth, distance, isDotStroke } from './geometry';
+import { distance, isDotStroke } from './geometry';
+import { drawRibbonStroke } from './inkEngine';
 
 export function drawPaperBackground(
   ctx: CanvasRenderingContext2D,
@@ -208,8 +209,6 @@ export function drawStroke(
   // Pen rendering
   if (stroke.penStyle === 'pencil') {
     ctx.globalAlpha = stroke.opacity * 0.72;
-    ctx.shadowColor = stroke.color;
-    ctx.shadowBlur = 0.6;
   } else if (stroke.penStyle === 'brush') {
     ctx.globalAlpha = stroke.opacity * 0.94;
   } else {
@@ -231,7 +230,7 @@ export function drawStroke(
     return;
   }
 
-  if (stroke.penStyle === 'ballpoint') {
+  if (stroke.penStyle === 'ballpoint' || stroke.penStyle === 'pencil') {
     ctx.lineWidth = stroke.width;
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
@@ -242,46 +241,25 @@ export function drawStroke(
     }
     ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
     ctx.stroke();
+
+    // Lightweight soft graphite texture pass (no expensive GPU shadowBlur)
+    if (stroke.penStyle === 'pencil') {
+      ctx.globalAlpha = stroke.opacity * 0.24;
+      ctx.lineWidth = Math.max(0.6, stroke.width * 0.55);
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x + 0.6, pts[0].y + 0.4);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x + (i % 2 === 0 ? 0.6 : -0.4), pts[i].y + 0.4);
+      }
+      ctx.stroke();
+    }
+
     ctx.restore();
     return;
   }
 
-  // Variable-width smooth curve (fountain, brush, pencil)
-  // Draw small anchor dot at stroke start so short diacritics stay crisp
-  ctx.beginPath();
-  ctx.arc(pts[0].x, pts[0].y, Math.max(0.8, stroke.width * 0.35), 0, Math.PI * 2);
-  ctx.fill();
-
-  let prevMidX = pts[0].x;
-  let prevMidY = pts[0].y;
-  for (let i = 1; i < pts.length; i++) {
-    const prev = pts[i - 1];
-    const curr = pts[i];
-    const midX = i === pts.length - 1 ? curr.x : (prev.x + curr.x) * 0.5;
-    const midY = i === pts.length - 1 ? curr.y : (prev.y + curr.y) * 0.5;
-
-    ctx.lineWidth = computeSegmentWidth(stroke.width, stroke.penStyle, prev, curr);
-    ctx.beginPath();
-    ctx.moveTo(prevMidX, prevMidY);
-    ctx.quadraticCurveTo(prev.x, prev.y, midX, midY);
-    ctx.stroke();
-
-    prevMidX = midX;
-    prevMidY = midY;
-  }
-
-  // Extra soft grain pass for pencil style
-  if (stroke.penStyle === 'pencil') {
-    ctx.globalAlpha = stroke.opacity * 0.25;
-    ctx.lineWidth = Math.max(0.6, stroke.width * 0.55);
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x + 0.6, pts[0].y + 0.4);
-    for (let i = 1; i < pts.length; i++) {
-      ctx.lineTo(pts[i].x + (i % 2 === 0 ? 0.6 : -0.4), pts[i].y + 0.4);
-    }
-    ctx.stroke();
-  }
-
+  // Calligraphic single-fill ribbon for fountain pen & brush (thick/thin + ultra fast!)
+  drawRibbonStroke(ctx, stroke);
   ctx.restore();
 }
 

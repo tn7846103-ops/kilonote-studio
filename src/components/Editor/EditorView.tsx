@@ -22,6 +22,7 @@ import {
   getAsset,
   saveAsset,
   saveFlashcard,
+  saveNotebook,
   savePage,
   savePages,
 } from '../../db/storage';
@@ -75,7 +76,16 @@ interface EditorViewProps {
 const MAX_HISTORY = 40;
 
 function clonePage(p: Page): Page {
-  return JSON.parse(JSON.stringify(p)) as Page;
+  return {
+    ...p,
+    tags: [...p.tags],
+    strokes: [...p.strokes],
+    shapes: [...p.shapes],
+    textBoxes: [...p.textBoxes],
+    images: [...p.images],
+    stickers: [...p.stickers],
+    tapes: [...p.tapes],
+  };
 }
 
 export const EditorView: React.FC<EditorViewProps> = ({
@@ -345,12 +355,28 @@ export const EditorView: React.FC<EditorViewProps> = ({
         const toSave = Array.from(pendingSavesRef.current.values());
         pendingSavesRef.current.clear();
         await savePages(toSave);
-        onNotebookUpdated({ ...notebook, updatedAt: Date.now() });
+        // Write updatedAt directly to IndexedDB without triggering a full App re-render mid-writing
+        await saveNotebook({ ...notebook, updatedAt: Date.now() });
         setSaveStatus('saved');
       }, 350);
     },
-    [notebook, onNotebookUpdated]
+    [notebook]
   );
+
+  const handleActivePageChange = useCallback((id: string) => {
+    setCurrentPageId((prev) => {
+      if (prev !== id) {
+        setSelection({ kind: 'none' });
+        return id;
+      }
+      return prev;
+    });
+  }, []);
+
+  const handleCreateFlashcardFromText = useCallback((text: string) => {
+    setFlashcardDraft(text);
+    setFlashcardOpen(true);
+  }, []);
 
   const commitHistorySnapshotById = useCallback((targetPageId: string) => {
     const target = pagesRef.current.find((p) => p.id === targetPageId);
@@ -1216,22 +1242,14 @@ export const EditorView: React.FC<EditorViewProps> = ({
           activeTapeStyleId={activeTapeStyleId}
           ruler={ruler}
           selection={selection}
-          onActivePageChange={(id) => {
-            if (id !== currentPageId) {
-              setCurrentPageId(id);
-              setSelection({ kind: 'none' });
-            }
-          }}
+          onActivePageChange={handleActivePageChange}
           onAddPage={handleAddPage}
           onZoomChange={setZoom}
           onRulerChange={setRuler}
           onSelectionChange={setSelection}
           onUpdatePageById={handleUpdatePageById}
           onCommitHistorySnapshotById={commitHistorySnapshotById}
-          onCreateFlashcardFromText={(text) => {
-            setFlashcardDraft(text);
-            setFlashcardOpen(true);
-          }}
+          onCreateFlashcardFromText={handleCreateFlashcardFromText}
           viewportRef={viewportRef}
         />
 

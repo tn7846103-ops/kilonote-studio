@@ -393,7 +393,7 @@ const StickerElement: React.FC<{
   );
 };
 
-export const PageSheet: React.FC<PageSheetProps> = ({
+const PageSheetInner: React.FC<PageSheetProps> = ({
   page,
   pageNumber,
   totalPages,
@@ -430,11 +430,31 @@ export const PageSheet: React.FC<PageSheetProps> = ({
   const liveCanvasRef = useRef<HTMLCanvasElement>(null);
 
   const [isNearViewport, setIsNearViewport] = useState(isActive || pageNumber <= 2);
+  const [settledZoom, setSettledZoom] = useState(zoom);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [activeSnapEdge, setActiveSnapEdge] = useState<RulerEdge | null>(null);
 
+  // Debounce canvas backing-store scale during pinch/slider zoom for silky GPU scaling
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettledZoom(zoom), 180);
+    return () => window.clearTimeout(timer);
+  }, [zoom]);
+
   // Active gesture state refs
   const drawingStrokeRef = useRef<Stroke | null>(null);
+  const cachedRectRef = useRef<DOMRect | null>(null);
+  const liveCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const liveRafRef = useRef<number | null>(null);
+  const prevDirtyRectRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  const inkRenderMetaRef = useRef<{
+    w: number;
+    h: number;
+    scale: number;
+    isDark: boolean;
+    shapesRef: ShapeItem[] | null;
+    count: number;
+    lastId: string | null;
+  }>({ w: 0, h: 0, scale: 0, isDark: false, shapesRef: null, count: 0, lastId: null });
   const laserStrokesRef = useRef<LaserStroke[]>([]);
   const activeLaserRef = useRef<LaserStroke | null>(null);
   const laserRafRef = useRef<number | null>(null);
@@ -491,7 +511,7 @@ export const PageSheet: React.FC<PageSheetProps> = ({
     [page.id, registerPageRef]
   );
 
-  // Lazy mount/render canvas layers only near viewport
+  // Lazy mount/render canvas layers only near viewport (release far pages to save GPU RAM)
   useEffect(() => {
     const el = outerRef.current;
     const vp = viewportRef.current;
@@ -502,12 +522,10 @@ export const PageSheet: React.FC<PageSheetProps> = ({
     const obs = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting) {
-            setIsNearViewport(true);
-          }
+          setIsNearViewport(entry.isIntersecting);
         }
       },
-      { root: vp, rootMargin: '900px 0px' }
+      { root: vp, rootMargin: '1100px 0px' }
     );
     obs.observe(el);
     return () => obs.disconnect();
@@ -524,11 +542,11 @@ export const PageSheet: React.FC<PageSheetProps> = ({
     onCommitHistorySnapshotById(page.id);
   }, [page.id, onCommitHistorySnapshotById]);
 
-  // Capped DPR for crisp rendering without hitting browser canvas memory limits
+  // Capped DPR based on settledZoom so zooming uses cheap GPU CSS transform until settled
   const renderScale = useMemo(() => {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    return Math.min(dpr * Math.max(1, zoom), 3);
-  }, [zoom]);
+    return Math.min(dpr * Math.max(1, settledZoom), 2.25);
+  }, [settledZoom]);
 
   useEffect(() => {
     if (!isActive) setEditingTextId(null);
@@ -589,46 +607,133 @@ export const PageSheet: React.FC<PageSheetProps> = ({
     renderScale,
   ]);
 
-  // 2. Render Committed Ink & Shapes Canvas
+  // 2. Incremental Committed Ink & Shapes Canvas (avoids full GPU texture reallocation per stroke)
   useEffect(() => {
-    if (!shouldRenderCanvas) return;
+    if (!shouldRenderCanvas) {
+      inkRenderMetaRef.current = {
+        w: 0,
+        h: 0,
+        scale: 0,
+        isDark: isDarkPaper,
+        shapesRef: null,
+        count: 0,
+        lastId: null,
+      };
+      return;
+    }
     const canvas = inkCanvasRef.current;
     if (!canvas) return;
-    canvas.width = Math.round(page.width * renderScale);
-    canvas.height = Math.round(page.height * renderScale);
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    const targetW = Math.round(page.width * renderScale);
+    const targetH = Math.round(page.height * renderScale);
+    const meta = inkRenderMetaRef.current;
+    const strokes = page.strokes;
+    const lastId = strokes.length > 0 ? strokes[strokes.length - 1].id : null;
+
+    const needsResize = canvas.width !== targetW || canvas.height !== targetH;
+    const canAppendOne =
+      !needsResize &&
+      meta.scale === renderScale &&
+      meta.isDark === isDarkPaper &&
+      meta.shapesRef === page.shapes &&
+      strokes.length === meta.count + 1 &&
+      (meta.count === 0 || (strokes[meta.count - 1]?.id ?? null) === meta.lastId);
+
+    if (canAppendOne) {
+      ctx.save();
+      ctx.scale(renderScale, renderScale);
+      drawStroke(ctx, strokes[strokes.length - 1], isDarkPaper);
+      ctx.restore();
+      inkRenderMetaRef.current = {
+        w: targetW,
+        h: targetH,
+        scale: renderScale,
+        isDark: isDarkPaper,
+        shapesRef: page.shapes,
+        count: strokes.length,
+        lastId,
+      };
+      return;
+    }
+
+    if (needsResize) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    } else {
+      ctx.clearRect(0, 0, targetW, targetH);
+    }
 
     ctx.save();
     ctx.scale(renderScale, renderScale);
     for (const sh of page.shapes) drawShape(ctx, sh);
-    for (const st of page.strokes) drawStroke(ctx, st, isDarkPaper);
+    for (const st of strokes) drawStroke(ctx, st, isDarkPaper);
     ctx.restore();
+
+    inkRenderMetaRef.current = {
+      w: targetW,
+      h: targetH,
+      scale: renderScale,
+      isDark: isDarkPaper,
+      shapesRef: page.shapes,
+      count: strokes.length,
+      lastId,
+    };
   }, [shouldRenderCanvas, page.strokes, page.shapes, page.width, page.height, isDarkPaper, renderScale]);
 
-  // Size live canvas
+  // Size live canvas & prefer low-latency desynchronized 2D context
   useEffect(() => {
-    if (!shouldRenderCanvas) return;
+    if (!shouldRenderCanvas) {
+      liveCtxRef.current = null;
+      prevDirtyRectRef.current = null;
+      return;
+    }
     const canvas = liveCanvasRef.current;
     if (!canvas) return;
-    canvas.width = Math.round(page.width * renderScale);
-    canvas.height = Math.round(page.height * renderScale);
+    const targetW = Math.round(page.width * renderScale);
+    const targetH = Math.round(page.height * renderScale);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    liveCtxRef.current =
+      (canvas.getContext('2d', { desynchronized: true }) as CanvasRenderingContext2D | null) ??
+      canvas.getContext('2d');
+    prevDirtyRectRef.current = null;
   }, [shouldRenderCanvas, page.width, page.height, renderScale]);
 
   const drawLiveLayer = useCallback(
     (extra?: { cursor?: Point2D; tapePreview?: { x: number; y: number; w: number; h: number } }) => {
       const canvas = liveCanvasRef.current;
       if (!canvas) return;
-      const ctx = canvas.getContext('2d');
+      const ctx = liveCtxRef.current ?? canvas.getContext('2d');
       if (!ctx) return;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const hasOnlyStroke =
+        drawingStrokeRef.current !== null &&
+        laserStrokesRef.current.length === 0 &&
+        !drawingShapeRef.current &&
+        !lassoPolygonRef.current &&
+        !extra?.tapePreview &&
+        !extra?.cursor;
+
+      if (hasOnlyStroke && prevDirtyRectRef.current) {
+        const d = prevDirtyRectRef.current;
+        ctx.clearRect(d.x, d.y, d.w, d.h);
+      } else {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        prevDirtyRectRef.current = null;
+      }
+
       ctx.save();
       ctx.scale(renderScale, renderScale);
 
       if (drawingStrokeRef.current) {
-        drawStroke(ctx, drawingStrokeRef.current, isDarkPaper);
-        if (snappedToLineRef.current && drawingStrokeRef.current.points.length >= 2) {
-          const pts = drawingStrokeRef.current.points;
+        const active = drawingStrokeRef.current;
+        drawStroke(ctx, active, isDarkPaper);
+        if (snappedToLineRef.current && active.points.length >= 2) {
+          const pts = active.points;
           const ends = [pts[0], pts[pts.length - 1]];
           ctx.save();
           ctx.fillStyle = '#0F766E';
@@ -642,6 +747,26 @@ export const PageSheet: React.FC<PageSheetProps> = ({
           }
           ctx.restore();
         }
+        // Track dirty rect in pixel coordinates for fast incremental clears
+        const pts = active.points;
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const p of pts) {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+        }
+        const pad = Math.max(16, active.width * 2.2);
+        const rx = Math.max(0, Math.floor((minX - pad) * renderScale));
+        const ry = Math.max(0, Math.floor((minY - pad) * renderScale));
+        const rx2 = Math.min(canvas.width, Math.ceil((maxX + pad) * renderScale));
+        const ry2 = Math.min(canvas.height, Math.ceil((maxY + pad) * renderScale));
+        prevDirtyRectRef.current = { x: rx, y: ry, w: Math.max(1, rx2 - rx), h: Math.max(1, ry2 - ry) };
+      } else {
+        prevDirtyRectRef.current = null;
       }
       if (laserStrokesRef.current.length > 0) {
         const now = Date.now();
@@ -715,8 +840,20 @@ export const PageSheet: React.FC<PageSheetProps> = ({
     laserRafRef.current = requestAnimationFrame(tick);
   }, [drawLiveLayer]);
 
+  const scheduleLiveRedraw = useCallback(() => {
+    if (liveRafRef.current !== null) return;
+    liveRafRef.current = requestAnimationFrame(() => {
+      liveRafRef.current = null;
+      drawLiveLayer();
+    });
+  }, [drawLiveLayer]);
+
   useEffect(() => {
     return () => {
+      if (liveRafRef.current !== null) {
+        cancelAnimationFrame(liveRafRef.current);
+        liveRafRef.current = null;
+      }
       if (laserRafRef.current !== null) {
         cancelAnimationFrame(laserRafRef.current);
         laserRafRef.current = null;
@@ -760,8 +897,8 @@ export const PageSheet: React.FC<PageSheetProps> = ({
     }, HOLD_STRAIGHT_MS);
   }, [clearHoldTimer, highlighterConfig.straightLine, drawLiveLayer]);
 
-  const getPageCoords = (e: React.PointerEvent | PointerEvent): Point2D => {
-    const rect = liveCanvasRef.current!.getBoundingClientRect();
+  const getPageCoords = (e: { clientX: number; clientY: number }): Point2D => {
+    const rect = cachedRectRef.current ?? liveCanvasRef.current!.getBoundingClientRect();
     return {
       x: (e.clientX - rect.left) / zoom,
       y: (e.clientY - rect.top) / zoom,
@@ -924,8 +1061,9 @@ export const PageSheet: React.FC<PageSheetProps> = ({
 
     if (activeTool === 'pen' || activeTool === 'highlighter') {
       e.currentTarget.setPointerCapture(e.pointerId);
+      cachedRectRef.current = e.currentTarget.getBoundingClientRect();
       activeDrawPointerIdRef.current = e.pointerId;
-      const snap = projectPointToRulerEdge(rawPt, activeRuler, 24);
+      const snap = projectPointToRulerEdge(getPageCoords(e), activeRuler, 24);
       lockedEdgeRef.current = snap.snapped ? snap.edge : null;
       setActiveSnapEdge(snap.snapped ? snap.edge : null);
 
@@ -933,7 +1071,7 @@ export const PageSheet: React.FC<PageSheetProps> = ({
         x: snap.projectedPoint.x,
         y: snap.projectedPoint.y,
         pressure: e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5,
-        timestamp: Date.now(),
+        timestamp: performance.now(),
       };
 
       const isHl = activeTool === 'highlighter';
@@ -950,7 +1088,7 @@ export const PageSheet: React.FC<PageSheetProps> = ({
         points: [pt],
         createdAt: Date.now(),
       };
-      drawLiveLayer();
+      scheduleLiveRedraw();
       return;
     }
 
@@ -1095,52 +1233,62 @@ export const PageSheet: React.FC<PageSheetProps> = ({
 
     if (drawingStrokeRef.current) {
       if (e.pointerId !== activeDrawPointerIdRef.current) return;
-      let targetPt = rawPt;
-      if (lockedEdgeRef.current && isActive && ruler.visible) {
-        targetPt = constrainPointToRulerEdge(rawPt, ruler, lockedEdgeRef.current);
-      }
-
-      const pt: StrokePoint = {
-        x: targetPt.x,
-        y: targetPt.y,
-        pressure: e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5,
-        timestamp: Date.now(),
-      };
-
       const st = drawingStrokeRef.current;
-      if (snappedToLineRef.current) {
-        const start = st.points[0];
-        const snappedEnd = snapStraightLineEnd(start, pt, 4);
-        st.points = [start, { ...pt, x: snappedEnd.x, y: snappedEnd.y }];
-        drawLiveLayer();
-        return;
-      }
+      const coalesced =
+        typeof e.nativeEvent.getCoalescedEvents === 'function'
+          ? e.nativeEvent.getCoalescedEvents()
+          : [];
+      const samples: Array<{ clientX: number; clientY: number; pressure: number; pointerType: string }> =
+        coalesced.length > 0 ? coalesced : [e];
+      const nowPerf = performance.now();
 
-      if (st.tool === 'highlighter' && highlighterConfig.straightLine && !lockedEdgeRef.current) {
-        const start = st.points[0];
-        const dx = Math.abs(pt.x - start.x);
-        const dy = Math.abs(pt.y - start.y);
-        const endPt = dy < 14 && dx > 24 ? { ...pt, y: start.y } : pt;
-        st.points = [start, endPt];
-      } else {
-        const last = st.points[st.points.length - 1];
-        if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 0.4) {
-          st.points.push(pt);
+      for (let idx = 0; idx < samples.length; idx++) {
+        const s = samples[idx];
+        let targetPt = getPageCoords(s);
+        if (lockedEdgeRef.current && isActive && ruler.visible) {
+          targetPt = constrainPointToRulerEdge(targetPt, ruler, lockedEdgeRef.current);
         }
 
-        if (!lockedEdgeRef.current) {
-          if (!holdAnchorRef.current || distance(holdAnchorRef.current, pt) > HOLD_JITTER_RADIUS) {
-            holdAnchorRef.current = { x: pt.x, y: pt.y };
-            clearHoldTimer();
-            if (canSnapToStraightLine(st.points, 18)) {
+        const pt: StrokePoint = {
+          x: targetPt.x,
+          y: targetPt.y,
+          pressure: s.pointerType === 'pen' ? s.pressure || 0.5 : 0.5,
+          timestamp: nowPerf - (samples.length - 1 - idx) * 2,
+        };
+
+        if (snappedToLineRef.current) {
+          const start = st.points[0];
+          const snappedEnd = snapStraightLineEnd(start, pt, 4);
+          st.points = [start, { ...pt, x: snappedEnd.x, y: snappedEnd.y }];
+          continue;
+        }
+
+        if (st.tool === 'highlighter' && highlighterConfig.straightLine && !lockedEdgeRef.current) {
+          const start = st.points[0];
+          const dx = Math.abs(pt.x - start.x);
+          const dy = Math.abs(pt.y - start.y);
+          const endPt = dy < 14 && dx > 24 ? { ...pt, y: start.y } : pt;
+          st.points = [start, endPt];
+        } else {
+          const last = st.points[st.points.length - 1];
+          if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 0.4) {
+            st.points.push(pt);
+          }
+
+          if (!lockedEdgeRef.current) {
+            if (!holdAnchorRef.current || distance(holdAnchorRef.current, pt) > HOLD_JITTER_RADIUS) {
+              holdAnchorRef.current = { x: pt.x, y: pt.y };
+              clearHoldTimer();
+              if (canSnapToStraightLine(st.points, 18)) {
+                scheduleHoldStraightSnap();
+              }
+            } else if (holdTimerRef.current === null && canSnapToStraightLine(st.points, 18)) {
               scheduleHoldStraightSnap();
             }
-          } else if (holdTimerRef.current === null && canSnapToStraightLine(st.points, 18)) {
-            scheduleHoldStraightSnap();
           }
         }
       }
-      drawLiveLayer();
+      scheduleLiveRedraw();
       return;
     }
 
@@ -1217,10 +1365,16 @@ export const PageSheet: React.FC<PageSheetProps> = ({
     if (drawingStrokeRef.current) {
       const finished = drawingStrokeRef.current;
       drawingStrokeRef.current = null;
+      cachedRectRef.current = null;
       lockedEdgeRef.current = null;
       clearHoldTimer();
       holdAnchorRef.current = null;
       snappedToLineRef.current = false;
+      if (liveRafRef.current !== null) {
+        cancelAnimationFrame(liveRafRef.current);
+        liveRafRef.current = null;
+      }
+      prevDirtyRectRef.current = null;
       setActiveSnapEdge(null);
       drawLiveLayer();
       if (finished.points.length > 0) {
@@ -2321,3 +2475,5 @@ export const PageSheet: React.FC<PageSheetProps> = ({
     </div>
   );
 };
+
+export const PageSheet = React.memo(PageSheetInner);

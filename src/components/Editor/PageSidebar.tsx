@@ -18,82 +18,87 @@ interface PageThumbProps {
   assetsMap: Map<string, AssetRecord>;
 }
 
-const PageThumbnailCanvas: React.FC<PageThumbProps> = ({ page, assetsMap }) => {
+const PageThumbnailCanvasInner: React.FC<PageThumbProps> = ({ page, assetsMap }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const thumbW = 132;
-    const scale = thumbW / page.width;
-    const thumbH = Math.round(page.height * scale);
-    canvas.width = thumbW * 1.5;
-    canvas.height = thumbH * 1.5;
+    const timer = window.setTimeout(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const thumbW = 132;
+      const scale = thumbW / page.width;
+      const thumbH = Math.round(page.height * scale);
+      canvas.width = thumbW * 1.5;
+      canvas.height = thumbH * 1.5;
 
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
 
-    const drawVectorLayers = () => {
+      const drawVectorLayers = () => {
+        ctx.save();
+        ctx.scale(scale * 1.5, scale * 1.5);
+        const isDark = PAPER_COLORS[page.paperColor]?.isDark ?? false;
+        for (const sh of page.shapes) drawShape(ctx, sh);
+        for (const st of page.strokes) drawStroke(ctx, st, isDark);
+        for (const tb of page.textBoxes) {
+          if (tb.bgColor && tb.bgColor !== 'transparent') {
+            ctx.fillStyle = tb.bgColor;
+            ctx.fillRect(tb.x, tb.y, tb.width, tb.height);
+          }
+          ctx.fillStyle = tb.color;
+          ctx.globalAlpha = 0.65;
+          ctx.fillRect(tb.x + 6, tb.y + 8, Math.min(tb.width - 12, tb.text.length * 6), 6);
+          if (tb.text.length > 24) {
+            ctx.fillRect(tb.x + 6, tb.y + 20, Math.min(tb.width - 12, 180), 5);
+          }
+          ctx.globalAlpha = 1;
+        }
+        for (const tape of page.tapes) {
+          if (!tape.revealed) {
+            ctx.fillStyle = '#FDE68A';
+            ctx.fillRect(tape.x, tape.y, tape.width, tape.height);
+          }
+        }
+        ctx.restore();
+      };
+
+      if (page.pdfBg) {
+        const pdfAsset = assetsMap.get(page.pdfBg.assetId);
+        if (pdfAsset) {
+          renderPdfPageToCanvas(
+            pdfAsset.id,
+            pdfAsset.data,
+            page.pdfBg.pageIndex,
+            canvas,
+            thumbW * 1.5,
+            thumbH * 1.5,
+            1
+          )
+            .then(drawVectorLayers)
+            .catch(() => {
+              ctx.save();
+              ctx.scale(scale * 1.5, scale * 1.5);
+              drawPaperBackground(ctx, page.width, page.height, page.template, page.paperColor);
+              ctx.restore();
+              drawVectorLayers();
+            });
+          return;
+        }
+      }
+
       ctx.save();
       ctx.scale(scale * 1.5, scale * 1.5);
-      const isDark = PAPER_COLORS[page.paperColor]?.isDark ?? false;
-      for (const sh of page.shapes) drawShape(ctx, sh);
-      for (const st of page.strokes) drawStroke(ctx, st, isDark);
-      for (const tb of page.textBoxes) {
-        if (tb.bgColor && tb.bgColor !== 'transparent') {
-          ctx.fillStyle = tb.bgColor;
-          ctx.fillRect(tb.x, tb.y, tb.width, tb.height);
-        }
-        ctx.fillStyle = tb.color;
-        ctx.globalAlpha = 0.65;
-        ctx.fillRect(tb.x + 6, tb.y + 8, Math.min(tb.width - 12, tb.text.length * 6), 6);
-        if (tb.text.length > 24) {
-          ctx.fillRect(tb.x + 6, tb.y + 20, Math.min(tb.width - 12, 180), 5);
-        }
-        ctx.globalAlpha = 1;
-      }
-      for (const tape of page.tapes) {
-        if (!tape.revealed) {
-          ctx.fillStyle = '#FDE68A';
-          ctx.fillRect(tape.x, tape.y, tape.width, tape.height);
-        }
-      }
+      drawPaperBackground(ctx, page.width, page.height, page.template, page.paperColor);
       ctx.restore();
-    };
-
-    if (page.pdfBg) {
-      const pdfAsset = assetsMap.get(page.pdfBg.assetId);
-      if (pdfAsset) {
-        renderPdfPageToCanvas(
-          pdfAsset.id,
-          pdfAsset.data,
-          page.pdfBg.pageIndex,
-          canvas,
-          thumbW * 1.5,
-          thumbH * 1.5,
-          1
-        )
-          .then(drawVectorLayers)
-          .catch(() => {
-            ctx.save();
-            ctx.scale(scale * 1.5, scale * 1.5);
-            drawPaperBackground(ctx, page.width, page.height, page.template, page.paperColor);
-            ctx.restore();
-            drawVectorLayers();
-          });
-        return;
-      }
-    }
-
-    ctx.save();
-    ctx.scale(scale * 1.5, scale * 1.5);
-    drawPaperBackground(ctx, page.width, page.height, page.template, page.paperColor);
-    ctx.restore();
-    drawVectorLayers();
+      drawVectorLayers();
+    }, 400);
+    return () => window.clearTimeout(timer);
   }, [page, assetsMap]);
 
   return <canvas ref={canvasRef} className="w-full h-auto block bg-white" />;
 };
+
+const PageThumbnailCanvas = React.memo(PageThumbnailCanvasInner);
 
 interface PageSidebarProps {
   pages: Page[];
