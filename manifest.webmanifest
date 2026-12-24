@@ -1,0 +1,19 @@
+{
+  "name": "KiloNote Studio",
+  "short_name": "KiloNote",
+  "description": "Ứng dụng ghi chú viết tay, PDF, thước kẻ và Flashcards phong cách Kilonotes",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F6F3EE",
+  "theme_color": "#0F766E",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
